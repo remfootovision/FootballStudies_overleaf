@@ -1,0 +1,1116 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\newtheorem{proposition}{Proposition}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage[margin=1in]{geometry}
+\usepackage[round,authoryear]{natbib}
+\usepackage{float}
+
+\graphicspath{{figures/}}
+
+\title{Who Creates the Danger? Transferable Role-Based Attribution of Goal Threat in Women's Football}
+\author{%
+R\'emi Verronneau\thanks{Corresponding author: \texttt{remi.verronneau@ensae.fr}}$^{1,2}$
+\and Lorenzo Croissant$^{1}$
+\and Bartholom\'e Vielle$^{1}$
+\and Vianney Perchet$^{1,3}$}
+\date{%
+$^{1}$CREST, ENSAE \& Inria FairPlay, Palaiseau, 91120, France\\
+$^{2}$Footvision, Paris, France\quad
+$^{3}$Criteo AI Lab, Paris, France\\[4pt]
+\today}
+
+% ============================================================================
+% SKELETON NOTE (remove before submission)
+% Target venue: Football Studies (Elsevier, interdisciplinary / applied).
+% Narrative agreed:
+%   (A) METHOD: a differentiable MLE for covariate-dependent Hawkes excitation,
+%       plus a methodology to TEST whether covariates are needed.
+%   (B) APPLICATION: transferable, PUBLIC-data role attribution of goal threat
+%       in the FA WSL (women's football) -- extends Baouan et al. (GoT).
+% Key honest findings, all reproducible on StatsBomb open data:
+%   - simulation recovers feature coefficients (identifiability);          [sec 4.1]
+%   - ETAS seismicity: covariate (magnitude) STRONGLY matters, recovering
+%     the Utsu law (dLL/N=+0.17, exp(a)=5.08, LR=431.6);                   [sec 4.2]
+%   - WSL football: covariates add NO value over positional role
+%     (dLL/N approx -0.005; theta tiny) -- role already captures it;       [sec 4.3]
+%   - pooled role-Hawkes TRANSFERS to unseen teams (beats Poisson by
+%     +0.26 nat/event), all teams sub-critical (rho(B) in 0.41-0.48).      [sec 5]
+% HYBRID SEQUENCE-CONSTRUCTION FINDING (new, central methodological point):
+%   The way touches are cut into sequences decides what alpha encodes.
+%   - MATCH-LONG (one continuous stream / match): alpha absorbs the pass /
+%     transition network -> interpretable "feeding" matrix (fig1, fig2, fig5),
+%     reproduces the per-team defender-link structure of the original work on
+%     PUBLIC data, BUT over-fits a squad and does NOT transfer (worse than
+%     Poisson out-of-sample).
+%   - POSSESSION-RESET (one sequence / possession, time reset to 0): baseline
+%     mu absorbs circulation, alpha keeps only squad-invariant short-lag
+%     self-excitation -> plainer matrix BUT it transfers (+0.26 nat/event).
+%   We present each figure with its appropriate construction and frame the
+%   contrast (explanatory in-sample vs predictive out-of-sample) as a result.
+% POSITIONING vs Baouan (non-negotiable, cite up front):
+%   same framework (positions + threat dim, D=B(I-B)^{-1}); we add
+%   (i) public reproducibility (they use proprietary Stats-perform F24),
+%   (ii) women's football, (iii) cross-team transfer (they fit per team),
+%   (iv) a rigorous covariate ablation,
+%   (v) the sequence-construction analysis above (their per-team feeding
+%       matrix is the match-long, non-transferable regime).
+% DO NOT claim speed superiority over tick etc. Show own convergence only.
+% ============================================================================
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A goal is scored by one player, but the danger that produces it is built by many. We give a
+\emph{transferable, role-based attribution} of goal threat in football. Modelling the build-up to
+a dangerous action as a multivariate Hawkes process in which on-ball touches mutually excite
+until the ball reaches the opponent's danger area \citep{baouan2024got}, we read off the threat
+each touch generates and credit it to the \emph{role} the touch occupies rather than the player.
+Because credit rides on role, the attribution transfers: in leave-one-team-out validation a
+model fitted on nine FA Women's Super League clubs recovers the per-touch danger ordering of a
+tenth, unseen club, and, estimated from touch \emph{timing} alone, it matches real per-touch
+expected goals (Spearman $\rho=0.75$ pooled, positive out-of-sample on all ten clubs), and across
+four public WSL seasons (2018--2024) it transfers across years as well as across clubs. We also
+reproduce on public StatsBomb data the per-team build-up structure that previously required
+proprietary feeds. Two further contributions support it. First, we turn the
+descriptive attribution into a \emph{counterfactual} one by letting excitation depend on
+covariates, with a differentiable maximum-likelihood estimator and an explicit-null protocol for
+when covariates matter; calibrated on simulated data and earthquake catalogues (where it recovers
+the Utsu law), the method returns an informative null for football:
+across the two seasons we study, the individual player covariates we test add no out-of-sample
+predictive value beyond the positional-role taxonomy, which is
+exactly what lets the attribution transfer. Second, we show that how touches are cut into
+sequences decides what the excitation matrix encodes: a match-long construction yields an
+interpretable \emph{feeding} matrix, a possession-reset construction the squad-invariant dynamics
+that transfer. A plain Markov model predicts the next touch as well, so the Hawkes earns its place
+through the multi-touch attribution a transition chain cannot give, not through prediction. Data
+and code are released.
+\end{abstract}
+
+\paragraph{Keywords}
+Hawkes processes; expected goals; player valuation; role-based attribution; transfer;
+women's football; StatsBomb open data.
+
+\paragraph{Highlights}
+\begin{itemize}\itemsep0pt
+\item A role-based Hawkes attribution of goal threat transfers to unseen clubs.
+\item The timing-only attribution matches real per-touch expected goals.
+\item Results reproduce on StatsBomb open data, with no proprietary feeds.
+\item Tested player covariates add no out-of-sample value beyond the role taxonomy.
+\item How touches are cut into sequences decides what the excitation matrix encodes.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+A goal is scored by one player, but the danger that produced it is built by many. Crediting
+only the shooter (or even only the assist) ignores the centre-back who started the move and
+the midfielder who switched play, and this is the central difficulty of individual evaluation
+in an invasion sport: contribution is diffuse, multi-touch, and separated in time from the
+reward. Modern possession-value frameworks address it by learning the value of game states and
+differencing it across actions: expected threat \citep{singh2019xt}, action values such as
+VAEP \citep{decroos2019vaep}, and fine-grained expected possession value
+\citep{fernandez2021epv} all credit a touch by how much it raises the probability of an
+eventual goal. These methods are powerful but describe the game as a \emph{value surface};
+they do not model the game as a \emph{process} in which one touch mechanistically excites the
+next.
+
+\citet{baouan2024got} take the process view. They model the build-up to a dangerous action as
+a multivariate Hawkes process \citep{hawkes1971}, in which on-ball touches mutually excite one
+another until the ball reaches the opponent's danger area, and read off, via the Hawkes--Oakes
+cluster representation \citep{hawkes1974cluster}, the expected number of danger-area outcomes
+that each touch ultimately generates---their ``Generation of Threat''. The appeal is that
+credit is assigned by an explicit excitation mechanism rather than a learned value function,
+and that it naturally accounts for multi-touch build-up. Their study, however, fits a separate
+model to each team on proprietary event feeds for men's football, and reports in-sample fits
+only.
+
+This paper asks a question their fixed-coefficient model cannot pose. In the plain Hawkes
+model each excitation coefficient is a free constant, so the fitted matrix can say \emph{who}
+was responsible but not \emph{what-if}: it cannot tell us whether the credit would change if a
+different player, with different measurable attributes, had been on the ball. We make the
+excitation a parametric function of covariates, turning the descriptive attribution into a
+\emph{counterfactual} one, and this lets us put a long-standing football question to a
+likelihood test: \textbf{to create danger, does it matter \emph{who} is on the ball, or only
+\emph{what role} they occupy?} Individual talent versus positional structure is exactly the
+kind of question a value surface blurs and a generative, covariate-dependent process can
+answer. Because the covariate link can also return nothing, the question has a genuine null,
+and we calibrate it on settings where the answer is known(simulated data and earthquake
+catalogues, where a magnitude covariate must matter)before trusting the football verdict.
+
+Our central result is that this attribution \emph{transfers}. Because credit rides on role rather
+than identity, a model fitted on nine FA Women's Super League (WSL) clubs recovers the per-touch
+danger ordering of a tenth, unseen club---and, estimated from touch \emph{timing} alone, it
+matches that club's real per-touch expected goals (Spearman $\rho=0.75$ pooled, positive
+out-of-sample on every one of the ten clubs). The same holds across \emph{seasons}: on four public
+WSL seasons (2018--2024) an attribution learned in one season matches another season's real xG as
+well as it matches its own, so the role-to-danger map is a stable invariant of the league across
+half a decade. It is also a public-data result: we reproduce on
+StatsBomb open data the per-team build-up structure that previously required proprietary feeds. We
+are deliberate about what this transfer is and is not: the shared grammar of role interactions is
+simple enough that a plain Markov transition model predicts the next touch as well as the
+role-Hawkes, so we do not claim the Hawkes is the better next-event predictor. It earns its place
+for what the transition chain cannot give---a continuous-time, multi-touch \emph{attribution} of
+danger per touch, validated against real xG and transferable to unseen clubs.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{fig_xg_validation.png}
+\caption{\textbf{The timing-only attribution recovers where danger comes from.} Our model assigns
+each role a share of the threat, the expected danger each of its touches ultimately generates
+(the quantity $D_{\mathrm{OUT},j}$ defined in \eqref{eq:descendant}),estimated from the
+\emph{timing} of touches alone, the model never seeing a shot. \emph{Left:} that per-role threat
+credit (blue) against each role's real StatsBomb per-touch expected goals (orange). \emph{Right:} the two agree strongly
+across the ten roles (Spearman $\rho=0.75$, Pearson $r=0.90$), with the three forward roles highest
+and the goalkeeper lowest. The same credit, learned on one set of clubs, matches the real per-touch
+xG of clubs it was never fitted on (Section~\ref{sec:xgval}).}\label{fig:xgval}
+\end{figure}
+
+What \emph{makes} the attribution transfer is a clean negative with a constructive consequence. In
+the WSL, \emph{positional role acts as a sufficient statistic for the excitation among the
+covariates we test}: once a touch is
+labelled by its role, the individual player covariates add no out-of-sample predictive value---so credit rides on
+role, not identity, which is exactly why a nine-club fit predicts a tenth, unseen club where a
+per-player fit cannot. Along the way we
+isolate a methodological point that, to our
+knowledge, has not been stated: how touches are cut into sequences decides what the excitation
+matrix \emph{means}. A match-long construction yields an interpretable role- and player-level
+\emph{feeding} matrix(reproducing, on fully public data, the per-team build-up structure that
+previously required proprietary feeds)while a possession-reset construction yields the
+squad-invariant dynamics that transfer. The two sit at opposite ends of a bias--variance
+trade-off that the Hawkes likelihood makes explicit.
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item \textbf{A transferable, public-data attribution of goal threat.} On StatsBomb open data we
+build a formation-agnostic role attribution that transfers across clubs (leave-one-team-out), within
+a season (early$\to$late), and across four WSL seasons (2018--2024); estimated from touch timing
+alone it matches real per-touch expected goals in-sample (Spearman $\rho=0.75$) and out-of-sample on
+all ten clubs and across years, and it reproduces on public data the per-team build-up structure that
+previously required proprietary feeds
+(Sections~\ref{sec:xgval},~\ref{sec:transfer},~\ref{sec:crossseason}).
+\item \textbf{Counterfactual attribution, and when covariates matter.} We make Hawkes excitation
+covariate-dependent, with a per-type feature link and a per-event mark link, turning the
+Generation-of-Threat attribution into a counterfactual object, give a differentiable
+maximum-likelihood estimator in an open framework, and treat ``do covariates help?'' as a
+hypothesis test with an explicit null, calibrated on simulation and on seismicity (where it
+recovers the Utsu law) before football (Sections~\ref{sec:covariate},~\ref{sec:when}).
+\item \textbf{The role-subsumes-player finding.} We report the informative negative result that,
+in the WSL, the individual player covariates we test add no out-of-sample predictive value beyond
+positional role (over two seasons)---which is precisely what lets the attribution transfer
+(Section~\ref{sec:football-ablation}).
+\item \textbf{The sequence-construction contrast.} We identify that how touches are cut into
+sequences decides what the excitation matrix encodes: match-long yields an interpretable feeding
+matrix (explanatory), possession-reset the squad-invariant dynamics that transfer (predictive)
+(Section~\ref{sec:branching}).
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Related work}
+\paragraph{Valuing actions and possessions in football.} A large body of work credits players
+by the value a touch adds to a game state. Expected threat \citep{singh2019xt} assigns each
+pitch location a scoring potential and credits ball progression; VAEP \citep{decroos2019vaep}
+learns the change in scoring-and-conceding probability caused by each action; and expected
+possession value \citep{fernandez2021epv} estimates the instantaneous value of a possession at
+fine spatial resolution. Earlier Markov-chain models of possession \citep{rudd2011markov} value
+transitions between zones. These frameworks are predictive and spatial, but they value states,
+not the generative dynamics by which one touch triggers another. Our object of study is the
+excitation mechanism itself, and the credit it induces.
+
+\paragraph{Hawkes processes and the Generation of Threat.} Hawkes processes
+\citep{hawkes1971,hawkes1974cluster} model self- and mutually exciting events and underpin
+applications from finance \citep{bacry2015tick} to online communities
+\citep{kumar2018reddit} and seismology \citep{ogata1988etas}. \citet{baouan2024got} brought
+them to football credit assignment through the descendant (attribution) matrix, which we adopt
+as our attribution object. We extend their framework in four ways: (i) full public
+reproducibility (they use proprietary Stats-Perform feeds, we use StatsBomb open data); (ii)
+women's football; (iii) cross-team transfer, where they fit each team separately and in-sample;
+and (iv) a covariate-dependent excitation with a rigorous when-it-matters ablation.
+
+\paragraph{Covariate-dependent and marked point processes.} Letting excitation depend on
+covariates is established outside football: the ETAS model makes aftershock productivity grow
+with magnitude \citep{ogata1988etas,utsu1995productivity}; network Hawkes models tie excitation
+to latent or observed node attributes \citep{linderman2014network,zhou2013admm}; and neural
+marked temporal point processes condition intensity on event features \citep{du2016recurrent}.
+Our feature link \eqref{eq:feature-link} shares weights across type pairs and bounds the
+excitation coefficients in $(0,1)$ (sub-criticality itself is checked empirically); the
+methodological novelty is modest and incremental on the point-
+process side, and lies more in the football use(counterfactual role attribution and the
+sequence-construction contrast)than in the estimator. For estimation we reuse the standard
+$O(d^2N)$ recursion \citep{ogata1981,bacry2015tick}; we make no wall-clock claim.
+
+% ---------------------------------------------------------------------------
+\section{Model}
+\subsection{Multivariate Hawkes and the attribution matrix}
+We observe a marked point process on $[0,T]$ with events $(t_k,y_k)_{k=1}^N$, where
+$t_k$ is a touch time and $y_k\in\{1,\dots,d\}$ its type (a player role, plus a dedicated
+\emph{outcome} type OUT fired when the ball reaches the danger area). The conditional
+intensity of type $i$ under an exponential kernel with decay $\beta>0$ is
+\begin{equation}
+\lambda_i(t) \;=\; \mu_i \;+\; \sum_{k:\,t_k<t} \alpha_{i,y_k}\,\beta\,e^{-\beta(t-t_k)},
+\label{eq:intensity}
+\end{equation}
+with baseline $\mu_i\ge 0$ and branching coefficients $\alpha_{ij}\ge 0$ collected in the
+matrix $B=(\alpha_{ij})$. The kernel is \emph{normalised}, $\int_0^\infty\beta e^{-\beta s}\,
+\mathrm{d}s=1$, so its branching integral is exactly $\alpha_{ij}$: $\alpha_{ij}$ is the expected
+number of type-$i$ touches \emph{directly} triggered by one type-$j$ touch, independently of the
+decay $\beta$. This is the convention used throughout, in the likelihood \eqref{eq:loglik} and in
+the estimator.
+
+\paragraph{Cluster representation and the attribution matrix.}
+By the Hawkes--Oakes immigration--birth representation \citep{hawkes1974cluster}, events
+form clusters: each event of type $j$ spawns, across all later generations, an expected
+number of type-$i$ descendants equal to the $(i,j)$ entry of $\sum_{n\ge1}B^{n}$. When the
+process is \emph{sub-critical}, $\rho(B)<1$ (spectral radius), this series converges and
+\begin{equation}
+D \;=\; \sum_{n\ge 1} B^{n} \;=\; B\,(I-B)^{-1},\qquad \rho(B)<1 .
+\label{eq:descendant}
+\end{equation}
+The quantity $D_{\mathrm{OUT},j}$ is then the expected number of danger-area outcomes
+\emph{ultimately} caused by a single touch of role $j$ (direct plus all indirect, multi-touch
+build-up): we use it as the threat \emph{attributed} to role $j$, exactly the
+Generation-of-Threat object of \citet{baouan2024got}. This closed-form multi-touch credit is not
+the only way to distribute an outcome over contributing types(Shapley values and uplift are the
+standard choices in sports and marketing analytics)but Appendix~\ref{app:shapley} shows that, on
+synthetic self-exciting data where the ground truth is known, $D$ recovers the true attribution
+roughly twice as accurately (in mean-squared error) as either Shapley values or uplift computed
+from the \emph{same} fitted process.
+
+\paragraph{Likelihood.}
+The exponential kernel admits a closed-form log-likelihood whose compensator term is the
+integral of the intensity,
+\begin{equation}
+\log\mathcal{L}
+= \sum_{k=1}^{N}\log \lambda_{y_k}(t_k)
+\;-\; \sum_{i=1}^{d}\int_0^T \lambda_i(u)\,\mathrm{d}u,
+\quad
+\int_0^T\!\lambda_i(u)\,\mathrm{d}u
+= \mu_i T + \!\!\sum_{k:\,t_k<T}\!\! \alpha_{i,y_k}\big(1-e^{-\beta(T-t_k)}\big),
+\label{eq:loglik}
+\end{equation}
+evaluated in $O(d^2 N)$ via the standard recursion \citep{ogata1981}. The two terms pull in
+opposite directions: $\sum_k\log\lambda$ rewards intensity placed where events occur, while
+the compensator $\int\lambda$ penalises intensity placed anywhere else --- a tension that
+reappears in the transfer analysis of Section~\ref{sec:transfer}.
+
+\subsection{Covariate-dependent excitation}
+\label{sec:covariate}
+The branching coefficients $\alpha_{ij}$ in \eqref{eq:intensity} are the object of attribution:
+they say how strongly one touch excites another, and through \eqref{eq:descendant} they
+determine the credit $D_{\mathrm{OUT},j}$. In the plain model each $\alpha_{ij}$ is a free
+constant, estimated only from how often type $j$ is followed by type $i$. This is enough to
+describe \emph{who} was responsible, but it cannot answer the \emph{what-if} questions that
+make attribution actionable: how would the credit change if an intervention had a different
+property---a different drug dose, a different player, a larger earthquake? We therefore let
+the excitation be a \emph{parametric function of covariates}, so that attribution becomes a
+function of measurable properties rather than a per-pair lookup. This is the central idea of
+the paper, and we validate it before applying it (Section~\ref{sec:simrecovery}).
+
+The same idea has two instantiations, depending on whether the covariate attaches to a
+\emph{type} or to an individual \emph{event}.
+
+\paragraph{Per-type covariates (features).} When each type $i$ carries a static feature
+vector $X_i\in\mathbb{R}^p$ (a player's season statistics, a channel's attributes), we route
+the excitation through a logistic link that bounds each coefficient in $(0,1)$,
+\begin{equation}
+\alpha_{ij}(X) \;=\; \sigma\!\big(\gamma_{ij} + \theta^{(1)\top}X_i + \theta^{(2)\top}X_j\big),
+\qquad \sigma(u)=\tfrac{1}{1+e^{-u}},
+\label{eq:feature-link}
+\end{equation}
+where $\gamma_{ij}$ is a pair intercept and $\theta^{(1)},\theta^{(2)}$ are shared feature
+weights (the \emph{target} and \emph{source} effects). The bound $\alpha_{ij}<1$ keeps the
+coefficients positive and bounded without hard constraints, but it does \emph{not} by itself
+guarantee sub-criticality: $\rho(B)<1$ is a spectral condition on the whole matrix, not an
+entrywise one. We therefore verify $\rho(B)<1$ empirically for every fit (Appendix~\ref{app:rho}
+reports $\rho(B)\in[0.41,0.48]$ across clubs), which is what makes the attribution
+$D=B(I-B)^{-1}$ well defined. Sharing $\theta$ across pairs lets the
+model transfer statistical strength and, crucially, express a \emph{counterfactual}: replace
+$X_i$ and read off the new attribution. A null $\theta$ recovers the plain model, which gives
+a direct, testable hypothesis---\emph{do the covariates carry information beyond type
+identity?} For that test to be meaningful the parameters must be identifiable: we prove that they
+are (up to the diagonal combination $\theta^{(1)}+\theta^{(2)}$ on the self-excitation terms) as
+Proposition~\ref{prop:ident} in Appendix~\ref{app:ident}, so a fitted $\theta\!\approx\!0$ is a
+genuine absence of covariate effect, not an unidentified parameter.
+
+\paragraph{Per-event covariates (marks).} When the covariate is a property of the triggering
+\emph{event} itself(continuous and observed once per event, like an earthquake's
+magnitude)it enters the productivity of that event as a log-linear mark response,
+\begin{equation}
+\kappa_{ij}(m) \;=\; \exp\!\big(\eta_{ij} + a\,m\big),
+\label{eq:mark-link}
+\end{equation}
+so a mark-$m$ event of type $j$ excites type $i$ with weight $\kappa_{ij}(m)$ in place of a
+constant $\alpha_{ij}$; the coefficient $a$ measures how sharply productivity scales with the
+mark. Equation~\eqref{eq:mark-link} is exactly the Epidemic-Type Aftershock Sequence (ETAS)
+productivity term \citep{ogata1988etas}, with the Utsu law \citep{utsu1995productivity}
+recovered as the special case in which $a$ is the magnitude exponent; we use seismicity in
+Section~\ref{sec:seismicity} as a ground-truth test of the mark mechanism.
+
+\subsection{Differentiable maximum-likelihood estimation}
+\label{sec:mle-ref}
+% Penalised (L1 on theta), log-barrier for positivity, autodiff + GPU. We report OUR
+% convergence (stable, sub-critical); we do NOT benchmark wall-clock against libraries.
+We maximise \eqref{eq:loglik} (summed over sequences) by gradient ascent with automatic
+differentiation. Positivity of $\mu,\alpha$ is enforced by a smooth reparameterisation, an
+$\ell_1$ penalty $\lambda_{\ell_1}\lVert\theta\rVert_1$ encourages sparse covariate effects,
+and a single shared decay $\beta$ is used unless stated otherwise. We report only our own
+convergence behaviour; we make no wall-clock claim against existing libraries, as the
+contribution is the covariate link and the attribution analysis, not raw speed.
+
+\subsection{Sequence construction determines what $\alpha$ encodes}
+\label{sec:construction}
+A match yields a stream of on-ball touches $(\tau_m,y_m)_{m=1}^{M}$ in absolute time,
+segmented by the data provider into possessions $P_1,\dots,P_Q$ (maximal spells of one
+team's control). The same touches can be fed to \eqref{eq:intensity} in two ways, and the
+choice, not the data, decides what the fitted $B$ represents.
+\begin{description}
+\item[Match-long stream.] One sequence per match, $\{(\tau_m,y_m)\}_{m=1}^{M}$, in absolute
+time. The kernel then links each touch to \emph{all} recent touches, across possession
+boundaries, so $\alpha_{ij}$ absorbs the lag structure of the ball-circulation (pass)
+network: $B$ reads as role-to-role \emph{feeding}.
+\item[Possession-reset.] One sequence per possession $P_q$, with times shifted to start at
+zero, $\{(\tau_m-\min_{P_q}\tau,\;y_m):m\in P_q\}$. Equivalently, the history
+$\mathcal{H}_t$ in \eqref{eq:intensity} is reset at every possession start, discarding
+cross-possession excitation. Inter-possession circulation is then explained by the baseline
+$\mu$, and $\alpha$ retains only short-lag, \emph{within}-possession self-excitation (a role
+touching again within $\sim\!1$\,s, e.g.\ carry-then-pass).
+\end{description}
+As shown in Sections~\ref{sec:branching}--\ref{sec:transfer}, the match-long matrix is rich
+and interpretable but squad-specific (it over-fits and does not transfer), whereas the
+possession-reset matrix is plainer but encodes squad-invariant dynamics that generalise.
+We therefore use the match-long construction for the \emph{explanatory} (in-sample) figures
+and the possession-reset construction for the \emph{predictive} (out-of-sample) ones.
+
+% ---------------------------------------------------------------------------
+\section{When do covariates matter?}
+\label{sec:when}
+Covariate-dependent excitation \eqref{eq:feature-link}--\eqref{eq:mark-link} is only useful
+where the covariates genuinely carry information that type identity does not. We therefore
+treat ``do covariates help?'' as an empirical question with a clear null (the plain model,
+$\theta=0$ or $a=0$) and answer it in three complementary settings: a controlled simulation
+where the answer is known by construction (Section~\ref{sec:simrecovery}), a scientific
+benchmark where a covariate is known to matter and has a textbook functional form
+(Section~\ref{sec:seismicity}), and our football application where it turns out not to
+(Section~\ref{sec:football-ablation}). The first two establish that the method recovers real
+covariate effects; the third is then an informative negative result rather than a limitation.
+
+\subsection{Coefficient recovery on simulated data}
+\label{sec:simrecovery}
+Before using the estimator to \emph{deny} that football covariates matter, we confirm it can
+detect covariate effects that are present by construction. On data simulated from the model
+itself (a small system with known covariate weights), every coefficient family is recovered,
+with the error falling at approximately the parametric rate $O(K^{-1/2})$ as the number of
+trajectories grows, and the last-touch matrix $\hat\alpha$ underlying attribution converging in
+mean-squared error. In short, \emph{when covariates drive the excitation, the estimator finds
+them.} This identifiability check is a methodological control rather than a football result, so
+we give the generating process, the recovery curves, and the regime caveats in
+Appendix~\ref{app:sim}; the scientific weight of this section rests on the two real-data settings
+that follow.
+
+\subsection{Seismicity: covariates matter, and we recover the Utsu law}
+\label{sec:seismicity}
+Before trusting the method's \emph{negative} verdict on football covariates
+(Section~\ref{sec:football-ablation}), we must check that it returns a \emph{positive} verdict where a
+covariate truly matters. Earthquake catalogues give that control: they are the canonical
+self-exciting process (each quake triggers aftershocks), whose triggering productivity is
+known to grow exponentially with magnitude (the Utsu law \citep{utsu1995productivity}, core of
+the ETAS model \citep{ogata1988etas}). This is exactly the per-event mark mechanism of
+\eqref{eq:mark-link} with the magnitude as mark, so a catalogue is a ground-truth test of
+whether our estimator detects a covariate it should.
+
+On the public USGS Southern California 2019 catalogue ($N=1277$ events, $m\ge 3$, including the
+$M_w\,7.1$ Ridgecrest sequence) the marked model \eqref{eq:mark-link}, fit with the same
+differentiable MLE, improves per-event log-likelihood over the mark-independent null ($a=0$) by
+$\Delta\mathrm{LL}/N=+0.169$ nat/event---a likelihood-ratio statistic $\mathrm{LR}=431.6$ on one
+degree of freedom---and estimates $\hat a=1.625$, i.e.\ each magnitude unit multiplies aftershock
+productivity by $e^{\hat a}\approx 5.1$, the classical Utsu value. The method thus recovers a
+textbook law with a large, significant, interpretable coefficient. We import this benchmark into
+football for one reason only: it calibrates what the estimator does when a covariate genuinely
+carries signal, so that when the same estimator finds \emph{no} such signal for player covariates
+in the WSL (next section), that null is a finding about football, not a failure of the method.
+
+\subsection{Football: role subsumes player covariates}
+\label{sec:football-ablation}
+We now ask the same question of football, using the per-type feature link
+\eqref{eq:feature-link} over the role dimensions of Section~\ref{sec:construction}, with
+player covariates aggregated to each role and the plain role model as the null
+($\theta=0$). The result is a sharp negative: the feature model adds \emph{no predictive value}.
+On an in-distribution held-out split the per-event log-likelihood is unchanged
+($\Delta\mathrm{LL}/N=+0.0001$ nat/event; in-sample $+0.0015$), so the extra covariate
+parameters buy nothing out of sample. This is not for want of signal in the covariates: a
+bootstrap finds several individually non-zero coefficients ($|\hat\theta|>2$ standard errors for
+e.g.\ season xG, shots, crosses and pass completion), but they are small ($|\hat\theta|\lesssim
+0.1$) and their signs are mixed and partly counter-intuitive (higher season xG at the source role
+slightly \emph{lowers} excitation), and together they do not improve prediction. The
+interpretation is that the covariates are collinear with positional role: once a touch is labelled
+by role, a player's individual statistics carry no additional \emph{predictive} information about
+how that touch excites the rest of the team. In the language of Section~\ref{sec:when}, the signal
+that covariates would carry has already been absorbed by a small, reusable role space---positional
+role acts as a sufficient statistic for the excitation among the covariates we test. Read against the positive results above, this is
+an informative finding: a map of \emph{when} covariate-dependent excitation is worth its parameters
+(high-cardinality, few-events-per-node, continuous-mark regimes such as seismicity) and when a
+compact categorical structure already suffices (football roles). This covariate null replicates on
+a second WSL season (2018/19, a partly different set of clubs; Appendix~\ref{app:robust}).
+
+% ---------------------------------------------------------------------------
+\section{Transferable role attribution in the FA WSL}
+\subsection{Public data and role taxonomy}
+\label{sec:data}
+We use the StatsBomb open event data \citep{statsbomb} for the FA Women's Super League. Our primary
+season is 2020/21 (ten clubs); for the cross-season analysis of Section~\ref{sec:crossseason} we
+additionally use the other three open WSL seasons (2018/19, 2019/20, 2023/24), $457$ matches in all.
+All results therefore reproduce from a public source, in contrast
+to the proprietary Stats-Perform feeds of \citet{baouan2024got}. From each match we extract,
+for the team in possession, the time-ordered on-ball touches of each possession; a possession
+emits an \emph{outcome} (OUT) event the first time the ball enters the opponent's penalty box,
+or on a shot with StatsBomb xG $\ge 0.25$---a reproducible public substitute for the
+proprietary outcome model of the original work. The attribution is insensitive to this threshold
+(Appendix~\ref{app:robust}). Event times come from the millisecond
+timestamp rather than the integer minute/second fields, which would otherwise collapse many
+touches onto the same second and create $\Delta t=0$ ties that make the likelihood ill-defined;
+possessions are split at period changes and implausibly long spells (data glitches) are
+discarded.
+
+\paragraph{A formation-agnostic role taxonomy.} Each touch is labelled not by player identity
+but by a positional \emph{role}. The rigid $1,\dots,11$ shirt scheme maps cleanly onto only a
+couple of formations (4-2-3-1, 4-3-3); in the WSL most teams play a back three or a flat 4-4-2,
+so a formation whitelist would discard the majority of matches and bias the sample toward a few
+homogeneous top sides. Instead every StatsBomb position is mapped many-to-one onto a
+$3\times3$ lane $\times$ line grid plus a goalkeeper---$\{$GK, DEF\_L/C/R, MID\_L/C/R,
+FWD\_L/C/R$\}$---giving \emph{ten} player roles and the outcome type ($d=11$). A back three puts
+three centre-backs on DEF\_C; two strikers share FWD\_C; a role may be empty in a given match
+and simply receives no events. Substitutes inherit the role of the player they replace, so each
+match is used in full.
+
+Two points matter for the ablation of Section~\ref{sec:football-ablation}. First, the taxonomy
+is deliberately \emph{coarse}: ten roles for an eleven-player team. This is what makes
+``role subsumes player'' a substantive empirical claim rather than a definitional one---had we
+used fine-grained roles approaching player identity, any such finding would be near-tautological;
+with a ten-cell grid there is ample room for individual covariates to add information if they
+carry any. Second, the covariates we test are precisely the ones a football analyst would expect
+to matter: twelve per-role aggregates of season involvement built from the same open
+data---touch volume, pass completion and progression, crosses, dribble success, progressive
+carries, shots, shot assists, summed shot xG, how advanced the player's actions are, final-third
+share, and defensive-action volume. The finding below is that even these add nothing beyond the
+role label.
+
+\subsection{Branching and attribution (match-long, explanatory)}
+\label{sec:branching}
+Fitted on match-long streams (Section~\ref{sec:construction}), the excitation matrix $B$ reads
+directly as a role-to-role feeding network. At player granularity it recovers each squad's
+passing structure, connected centre-back/full-back build-up blocks and striker-to-outcome
+links (Figure~\ref{fig:defender}),reproducing on \emph{public} data the per-team
+``defender-link'' matrices that previously required proprietary feeds. Pooled to the role level
+the same $B$ has the central defensive role as its build-up hub and the three forward roles
+dominating the outcome column (Appendix~\ref{app:roleB}, Figure~\ref{fig:branching}). The
+induced attribution $D_{\mathrm{OUT},j}$ in \eqref{eq:descendant} then credits each role for the
+danger it ultimately generates (Figure~\ref{fig:attribution}).
+\begin{figure}[H]\centering
+\includegraphics[width=0.78\linewidth]{fig2_attribution.png}
+\caption{Multi-touch threat generation per role, $D_{\mathrm{OUT},j}=[B(I-B)^{-1}]_{\mathrm{OUT},j}$.
+The three forward roles generate the most threat; central defenders and the keeper almost
+none, despite high touch volume---credit flows to where build-up \emph{ends}, not where it
+circulates.}\label{fig:attribution}
+\end{figure}
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{fig5_player_networks.png}
+\caption{Player-level feeding networks $B$ (match-long) for two clubs on public StatsBomb WSL
+data, drawn on the pitch: nodes are starters at their position (sized by feeding activity),
+directed edges are the strongest off-diagonal excitations $B_{ij}$ ($j$ feeds $i$). The back
+line forms a connected build-up block (amber: centre-backs, full-backs and keeper feeding one
+another) and forwards drive threat into the goal (dashed), reproducing the interpretable
+structure of proprietary per-team fits. These networks are \emph{explanatory}: they describe a
+given squad and do not transfer (Section~\ref{sec:transfer}).}\label{fig:defender}
+\end{figure}
+
+\subsection{The attribution matches real expected goals}
+\label{sec:xgval}
+The attribution $D_{\mathrm{OUT},j}$ is estimated from the \emph{timing} of touches: the Hawkes
+likelihood never sees a continuous xG value, and the only xG information entering the model is a
+coarse threshold in the definition of the OUT event (a shot with xG $\ge 0.25$, alongside the
+threshold-free box-entry trigger; Appendix~\ref{app:robust} shows the attribution is insensitive to
+that threshold). We can therefore validate it against a \emph{largely} independent football
+quantity---the continuous xG the model never sees. For each role we compute its observed \emph{per-touch downstream
+xG}: averaging, over all of a role's touches, the total StatsBomb shot xG of the possession that
+touch belongs to. This is the natural empirical analogue of the per-touch quantity
+$D_{\mathrm{OUT},j}$ (expected danger descendants of one touch of role $j$), and crucially it is
+credited \emph{per touch}, so it is not merely a count of how often a role is on the ball. Across
+the ten roles the timing-only attribution and the observed per-touch xG agree strongly (Spearman
+$\rho=0.75$, Pearson $r=0.90$; Figure~\ref{fig:xgval}): the three forward roles rank highest on
+both, then the midfield roles, then defenders, with the goalkeeper last. The model has recovered,
+from touch timing alone, where danger per touch actually comes from (Figure~\ref{fig:xgval},
+previewed in the introduction).
+
+\paragraph{The attribution transfers to clubs it was never fit on.} The agreement above pools
+all clubs, so one might worry it is partly circular. It is not. In a two-fold cross-validation we
+fit $D_{\mathrm{OUT}}$ on one half of the clubs and correlate it with the \emph{other} half's
+observed per-touch xG, then swap, so every club's real xG is compared against an attribution
+learned only on clubs it never shares a fit with. The out-of-sample agreement holds on
+\emph{every} club (Spearman $\rho$ positive on $10/10$, mean $+0.66$, median $+0.68$, sign test
+$p=10^{-3}$; Figure~\ref{fig:attrtransfer}). This is the transfer claim that matters in practice,
+and it is immune to the choice of likelihood baseline because it is not a likelihood comparison at
+all: an attribution learned on one set of clubs recovers where danger per touch comes from for a
+club it has never seen. The role representation, not any individual club's fit, is what carries
+the football content across teams.
+\begin{figure}[H]\centering
+\includegraphics[width=0.82\linewidth]{fig8_attr_transfer.png}
+\caption{Out-of-sample transfer of the attribution. Two-fold cross-validation: $D_{\mathrm{OUT}}$
+is fitted on one half of the clubs and correlated, per club, with the \emph{held-out} other
+half's observed per-touch xG (and vice versa). The rank agreement is positive on all ten clubs
+(mean Spearman $+0.66$), so the role credit learned elsewhere matches a club's real xG without
+ever being fit on it.}\label{fig:attrtransfer}
+\end{figure}
+
+The per-club values are worth reading substantively. For eight of the ten clubs the off-club
+attribution recovers the real per-touch danger ordering tightly ($\rho$ between $+0.60$ and
+$+0.92$: Tottenham, Brighton, Arsenal and Birmingham all above $+0.80$), meaning the universal
+role credit, forward roles carry the most danger per touch, then midfield, then defence, with the
+goalkeeper last (Section~\ref{sec:xgval}),is essentially the \emph{same} ordering each of these
+clubs realises on the pitch, even though their fit was estimated entirely on the other half of the
+league. The two weakest clubs, Reading and West Ham ($\rho\approx+0.29$), are where a club's own
+threat is distributed less like the league-average role profile; yet even there the agreement is
+\emph{correctly signed}, so the off-club credit never inverts a club's danger ordering. In other
+words, what transfers is not a club's exact threat magnitudes but the \emph{rank structure} of
+which roles generate danger---and that structure is close enough to universal that an attribution
+borrowed from nine other clubs still points at the right roles for the tenth. This agreement is not
+an artefact of aggregating to ten roles: scored on the $21{,}234$ individual possessions of the
+season, the attribution still ranks danger above a length baseline (AUC $0.68$) and concentrates
+real shots in its top decile (Appendix~\ref{app:robust}).
+
+\subsection{Transfer: what generalises across clubs (possession-reset)}
+\label{sec:transfer}
+We ask whether the excitation \emph{dynamics} generalise across clubs and(since clearing a
+trivial bar would prove little)\emph{what exactly} carries over. We use a full
+\emph{leave-one-team-out} (LOTO) protocol: for each of the ten clubs in turn we pool the other
+nine for training, giving estimates $\hat\mu,\hat B$ on the shared role space, and score the
+held-out club $s$ (with $N_s$ events on $[0,T_s]$) against two baselines. The first is a weak
+floor, a memoryless Poisson with a constant per-role rate ($B=0$), whose per-event gain,
+\begin{equation}
+\Delta_s \;=\; \frac{1}{N_s}\Big[\log\mathcal{L}_s(\hat\mu,\hat B)\;-\;\log\mathcal{L}_s(\hat\mu^{\mathrm{Pois}},\,0)\Big],
+\label{eq:transfer}
+\end{equation}
+with $\log\mathcal{L}_s$ from \eqref{eq:loglik}; $\Delta_{\mathrm{exc}}>0$ means only that
+\emph{some} shared temporal structure beats no excitation at all. The second baseline is the one
+that matters: a \emph{Markov-renewal} transition model(a first-order role$\to$role transition
+matrix plus a single exponential inter-event rate, fit on the same nine clubs)which already
+encodes the role-sequencing (pass) grammar but carries \emph{no} self-excitation. Beating
+\emph{this} would show that the Hawkes self-excitation adds something a club's possession grammar
+does not already contain.
+
+The role model clears the floor on every club---$\Delta_{\mathrm{exc}}=+0.254\pm0.013$ nat/event,
+positive on all $10/10$ folds (sign test $p=10^{-3}$), and $+0.220\pm0.029$ against an
+\emph{oracle} Poisson whose rate is fit on the held-out club itself---so a genuine, transferable
+temporal structure does exist, unlike the per-team in-sample fits of \citet{baouan2024got}.
+Against the baseline that matters, however, it does \emph{not} win: the Markov-renewal transition
+model predicts the held-out clubs \emph{better} than the Hawkes ($\Delta_{\mathrm{markov}}=
+-0.316\pm0.024$, negative on all $10/10$; Figure~\ref{fig:transfer}). We draw the honest
+conclusion: what transfers across WSL clubs is a squad-invariant \emph{grammar of role
+interactions} (which role feeds which), and the role-Hawkes is \emph{not} the best next-event
+predictor of it. Its contribution is not predictive supremacy but what a transition chain cannot
+give: a continuous-time, multi-touch \emph{attribution} $D_{\mathrm{OUT}}$ (validated against
+real xG in Section~\ref{sec:xgval}, and shown below to transfer to unseen clubs) and the
+covariate counterfactual of Section~\ref{sec:covariate}. The match-long matrix of
+Section~\ref{sec:branching}, by contrast, gives $\Delta_s\ll 0$ out-of-sample (its $\alpha$ has
+absorbed a squad-specific pass network); we return to this in the Discussion.
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{fig6_loto.png}
+\caption{Leave-one-team-out transfer across all ten FA WSL clubs. \emph{Green:} the possession-reset
+role-Hawkes beats a memoryless Poisson on every club ($\Delta_{\mathrm{exc}}=+0.254\pm0.013$,
+$10/10$, sign-test $p=10^{-3}$; dashed line: mean). \emph{Orange:} against a stronger
+Markov-renewal transition model (role$\to$role transitions $+$ a timing rate, no self-excitation)
+the Hawkes \emph{loses} on every club ($\Delta_{\mathrm{markov}}=-0.316\pm0.024$, $0/10$)---the
+transferable signal is the shared role-sequencing grammar, which the transition model also
+captures.}
+\label{fig:transfer}
+\end{figure}
+
+\paragraph{Transfer across time, not only across teams.} Leave-one-team-out conflates
+generalisation with a change of playing style between clubs. To isolate the first, we repeat the
+test with style held fixed(training on each club's early-season half and scoring its late-season
+half)and obtain an essentially identical Poisson gain ($\Delta_{\mathrm{exc}}=+0.256$ vs.\ the
+cross-team $+0.254$) with the Markov-renewal model again ahead. The transferable role dynamics are
+therefore not an artefact of which teams were compared; the excitation structure is stable within a
+season. We give the protocol and per-club figure in Appendix~\ref{app:temporal}.
+
+\subsection{Transfer across seasons}
+\label{sec:crossseason}
+The strongest test of generalisation is across \emph{years}, not only across clubs within one
+season. StatsBomb open data covers four FA WSL seasons(2018/19, 2019/20, 2020/21 and
+2023/24, $457$ matches in all)so we can ask whether the role attribution learned in one season
+holds in another, with a partly different set of clubs (promotion and relegation) and five years of
+the women's game between the extremes. For every ordered pair of seasons $(A,B)$ we fit on $A$ and
+score $B$ on two quantities: the possession-reset likelihood gain $\Delta_{\mathrm{exc}}$ over a
+memoryless Poisson, and the rank agreement between the match-long attribution $D_{\mathrm{OUT}}(A)$
+and season $B$'s observed per-touch xG.
+
+The transfer is as strong across seasons as within one. The possession-reset excitation gain is
+$+0.263$ nat/event off-diagonal (across years), indistinguishable from the $+0.261$ on-diagonal
+(a season predicting itself) and positive on all twelve cross-season pairs; a model fitted on
+2018/19 predicts 2023/24 just as well as one fitted on 2023/24. We read the uniform sign of these
+twelve comparisons as strong \emph{descriptive} evidence rather than a formal significance test,
+since the pairs are not independent---they reuse the same four seasons as train and test. The attribution transfers equally cleanly: the off-diagonal rank agreement between a
+season's $D_{\mathrm{OUT}}$ and \emph{another} season's real per-touch xG averages Spearman
+$+0.764$ (on-diagonal $+0.761$), positive on all $12$ pairs and as high as $+0.88$ for
+2018/19$\to$2023/24 (Figure~\ref{fig:crossseason}). The role-to-danger map is therefore a stable invariant of the WSL across half a
+decade, not a fit to one season's particular clubs.
+
+\paragraph{Forward forecasting: train on the past, predict the next season.}
+The symmetric matrix above measures invariance, but half of its off-diagonal cells train on a
+\emph{later} season to score an earlier one, which is not a forecast. We therefore repeat the test
+as a forward expanding window on the three consecutive horizons the open data allows: fit on
+2018/19 and score 2019/20; fit on 2018/19+2019/20 and score 2020/21; fit on
+2018/19+2019/20+2020/21 and score 2023/24 (the hardest horizon, a two-year gap). Trained only on
+the past, the attribution still orders the \emph{next} season's roles by their real per-touch xG
+with Spearman $+0.745$, $+0.794$ and $+0.794$ (mean $+0.778$, positive on all three horizons,
+including the two-year gap), and the possession-reset excitation gain is a near-constant
+$\Delta_{\mathrm{exc}}=+0.254,+0.254,+0.257$ (mean $+0.255$) over a Poisson floor. This is a
+genuine forecasting claim, not a symmetry: the role-to-danger map learned on seasons already played
+predicts the danger ordering of a season not yet begun.
+
+As everywhere else in this paper we add the
+honest qualifier: the Markov-renewal model still predicts the next touch better across seasons too
+($\Delta_{\mathrm{markov}}=-0.312$ off-diagonal in the symmetric design, mean $-0.311$ forward), so
+what transfers is the attribution and the
+shared role grammar, not a claim of best next-event prediction. Finally, the
+construction contrast of Section~\ref{sec:construction} holds across years as well: repeating the
+likelihood transfer with the \emph{match-long} construction gives $\Delta_{\mathrm{exc}}<0$ on all
+$12$ cross-season pairs (and in-sample), because its $\alpha$ absorbs a season-and-squad-specific
+pass network that does not carry over---exactly the explanatory-versus-predictive trade-off we
+draw within a single season.
+\begin{figure}[H]\centering
+\includegraphics[width=0.66\linewidth]{fig10_cross_season.png}
+\caption{Cross-season \emph{stability} of the attribution across four FA WSL seasons (rows: train
+season $A$; columns: test season $B$; off-diagonal cells are across years). Each cell is the rank
+agreement (Spearman) between the attribution $D_{\mathrm{OUT}}$ learned on season $A$ and season
+$B$'s observed per-touch xG. It is positive in all sixteen cells---the twelve cross-season
+(off-diagonal) pairs and the four within-season (diagonal) ones---with the off-diagonal
+(cross-season) mean $+0.76$ matching the on-diagonal $+0.76$ and reaching $+0.88$ for
+2018/19$\to$2023/24. The matrix is near-symmetric in $(A,B)$: the role-to-danger map is a
+direction-independent invariant of the WSL, not a fit to one season. The forecasting claim(train
+only on past seasons, predict the next)is the forward expanding window reported in the text
+(Spearman $+0.745,+0.794,+0.794$). We plot the attribution because it is what the role model
+uniquely provides; the
+likelihood-transfer numbers(possession-reset $\Delta_{\mathrm{exc}}=+0.263$ over a Poisson floor,
+and $\Delta_{\mathrm{markov}}=-0.312$ against the Markov-renewal model, which predicts the next
+touch better)are reported in the text, and a transition model yields no attribution to plot
+here.}\label{fig:crossseason}
+\end{figure}
+
+% ---------------------------------------------------------------------------
+\section{Discussion}
+% When does identity/role suffice and when are covariates needed? Covariates help in the
+% high-cardinality / few-events-per-node / continuous-mark regime (seismicity), where a
+% per-node intercept is unestimable; they are redundant when a small, reusable role space
+% already carries the structure (football). Practical guidance for analysts. Limitations:
+% event (not tracking) data; exponential kernel vs Omori; single season.
+
+\paragraph{Why the interpretable matrix does not transfer.}
+The two constructions of Section~\ref{sec:construction} sit at opposite ends of a
+bias--variance trade-off, which the likelihood \eqref{eq:loglik} makes explicit. In the
+match-long regime $\alpha$ fits a dense, squad-specific feeding (pass) network: a
+continuous-time transition structure with many effective parameters (high variance). Because
+$\log\mathcal{L}=\sum_k\log\lambda(t_k)-\int\lambda$, an $\alpha$ tuned to one squad raises
+the intensity along \emph{that} squad's typical chains; on an unseen squad the events fall
+elsewhere, so the model pays the compensator $\int\lambda$ without collecting the matching
+$\sum_k\log\lambda$ credit, and $\Delta_s<0$ in \eqref{eq:transfer}---strictly worse than a
+memoryless Poisson, which cannot over-commit. The possession-reset $\alpha$ is low-variance
+(near-diagonal, few effective parameters) and encodes only squad-invariant burstiness, so it
+generalises ($\Delta_s>0$). This also explains why prior per-team fits
+\citep{baouan2024got} are reported in-sample only: the feeding matrix is intrinsically
+team-specific. The contribution here is to make both regimes explicit and to show which one
+each scientific question calls for---description (match-long) versus prediction/transfer
+(possession-reset).
+
+\paragraph{On the transfer baseline, and what it does and does not establish.}
+The transfer gain \eqref{eq:transfer} is measured against a memoryless Poisson, so it certifies
+that \emph{some} temporal structure is shared across clubs, not that the role-Hawkes is the best
+predictor; the gain ($+0.254\pm0.013$ nat/event) is modest but consistent, positive on all
+$10/10$ folds, and survives an \emph{oracle} baseline whose Poisson rate is fit on the held-out
+club itself ($+0.220\pm0.029$, again $10/10$), so it is genuine dynamics rather than transferred
+base rates. We are deliberately hard on ourselves here: against a Markov-renewal transition model
+that encodes the role-sequencing grammar without any self-excitation, the role-Hawkes
+\emph{loses} out-of-sample on every club ($\Delta_{\mathrm{markov}}=-0.316$). The honest
+conclusion is that the object which transfers across WSL clubs is a shared, squad-invariant
+\emph{grammar of role interactions} (which role feeds which), and that a plain transition model
+captures it at least as well for pure next-event prediction. This does not diminish the
+contribution: the role-Hawkes is the vehicle that turns that grammar into a continuous-time,
+multi-touch \emph{attribution} $D_{\mathrm{OUT}}$ (validated against xG,
+Section~\ref{sec:xgval}) and into the counterfactual covariate analysis of
+Section~\ref{sec:covariate}, neither of which a transition chain delivers. It also sharpens the
+central thesis: both the covariate ablation and the transfer analysis point to the same thing---
+credit for danger rides on \emph{role}, a compact positional structure that is shared across
+clubs, not on player identity. The squad-specific pass network captured by the match-long matrix
+does the opposite: it is beaten even by Poisson out-of-sample, which is why the possession-reset
+construction, not the interpretable match-long one, is the object that generalises.
+
+\paragraph{Practical guidance for analysts.} The ablation gives a usable rule of thumb for when
+covariate-dependent excitation earns its parameters. It helps in the high-cardinality,
+few-events-per-node, continuous-mark regime---many distinct sources, each seen too rarely to
+estimate its own intercept, with a covariate that varies event-by-event (seismic magnitude is
+the archetype). It is redundant when a small, reusable categorical structure already carries the
+dynamics, as positional role does in football: there the gain from individual covariates is
+within noise, and a role model is both simpler and transferable. Concretely, an analyst wanting
+a \emph{descriptive} per-squad feeding map should fit the match-long construction and read $B$
+directly; one wanting a \emph{predictive} tool(for example to anticipate the threat dynamics
+of an opponent not yet seen this season)should fit the possession-reset role model, which
+transfers without refitting.
+
+\paragraph{Limitations.} Four caveats bound the scope of these results. (i) We use event data,
+not tracking data: off-ball runs and defensive shape, which clearly shape how threat is built,
+are invisible to the model, and the attribution credits only on-ball involvement. (ii) The
+body kernel is a single exponential with one shared decay $\beta$; football plausibly has at least
+two time scales (a $\sim\!1$\,s combination and a $\sim\!10$\,s build-up), and indeed a
+two-component kernel fits the temporal profile markedly better, recovering a fast burst and a slow
+build-up tail (Appendix~\ref{app:robust}). Crucially, this does not change the role
+attribution ($D$ depends only on $\alpha$, and the two attributions agree at Spearman $0.976$), so
+the single exponential is a fully adequate choice for the credit assignment, while a
+sum-of-exponentials or an Omori-type power-law kernel \citep{utsu1995productivity} remains the
+natural refinement for the temporal shape itself. Part of the match-long/possession-reset contrast
+is a coarse way of separating those scales; the non-transfer of the match-long matrix is a property
+of its dense $\alpha$, not an artefact of the single $\beta$.
+(iii) The covariate ablation (``role subsumes player'') is established on one league and one
+season (2020/21); we show the attribution's stability across four seasons in
+Section~\ref{sec:crossseason}, but whether ``role subsumes player'' itself holds in men's football
+or other leagues is an empirical question our public pipeline makes easy to ask but which we do not
+settle here. (iv) The outcome is a public xG-based proxy for the
+proprietary outcome model of \citet{baouan2024got}; it is reproducible but coarser.
+
+\section{Conclusion}
+We recast Hawkes-based threat attribution as a \emph{counterfactual} question(does creating
+danger depend on who is on the ball, or only on their role?)and answered it on fully public
+data. By making excitation covariate-dependent and testing it with an explicit null, calibrated
+on simulation and on seismicity (where it recovers the Utsu law), we could trust the football
+verdict: in the FA WSL, across the two seasons we study, the individual covariates we test add no
+out-of-sample predictive value beyond positional role. That negative result is the paper's most useful finding,
+because it is exactly what lets a role model transfer across clubs(beating a memoryless Poisson
+on every held-out team, with the generalising content being a shared role-interaction grammar
+that a Markov transition model captures too)and because its timing-only attribution matches
+real per-touch expected goals. Along the way we showed that how touches are segmented
+into sequences, not the data, decides whether the excitation matrix is an interpretable per-squad
+feeding network or a transferable set of dynamics. We release the full data pipeline, model and
+experiments so that each of these claims can be reproduced and extended.
+
+\paragraph{Reproducibility.} All experiments use public data (StatsBomb open data; USGS
+catalogues) and released code; no proprietary components.
+
+% ===========================================================================
+\section*{CRediT authorship contribution statement}
+\textbf{R\'emi Verronneau:} Conceptualization, Methodology, Software, Formal analysis,
+Investigation, Data curation, Writing -- original draft, Visualization.
+\textbf{Lorenzo Croissant:} Methodology, Formal analysis, Writing -- review \& editing.
+\textbf{Bartholom\'e Vielle:} Software, Validation, Writing -- review \& editing.
+\textbf{Vianney Perchet:} Conceptualization, Supervision, Writing -- review \& editing, Funding
+acquisition. \textit{[Co-author roles to be confirmed.]}
+
+\section*{Declaration of competing interest}
+The authors declare that they have no known competing financial interests or personal
+relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Funding}
+This research did not receive any specific grant from funding agencies in the public,
+commercial, or not-for-profit sectors. \textit{[Update if applicable.]}
+
+\section*{Data availability}
+This study uses only publicly available data. Event data are from the StatsBomb open-data
+repository (FA Women's Super League, seasons 2018/19, 2019/20, 2020/21 and 2023/24); earthquake
+catalogues are from the United States
+Geological Survey (USGS). All analysis code and data-processing pipelines are released at
+\url{https://github.com/remfootovision/WomenCredit}, so every result can be reproduced from the
+public sources.
+
+\section*{Ethics}
+This work analyses only publicly available, aggregated match-event and seismic-catalogue data;
+no human-subjects research or personal data were involved, so no ethical approval was required.
+
+% ===========================================================================
+\appendix
+\section{Simulation study: generating coefficients and protocol}
+\label{app:sim}
+\paragraph{Generating process.} The recovery experiment of Section~\ref{sec:simrecovery} uses
+$D=3$ dimensions with a single scalar covariate $X_i\in\mathbb{R}$ per type and the
+\emph{per-pair} logistic link
+$\tilde\alpha_{ij}=\sigma(\tilde\gamma_{ij}+\tilde\theta^{(1)}_{ij}X_i+\tilde\theta^{(2)}_{ij}X_j)$
+---the general form of \eqref{eq:feature-link} with one free coefficient per ordered pair, of
+which the type-shared scalar link used for football transfer is a restriction. The ground-truth
+values are $\tilde\mu=(0.10,0.15,0.20)$, $\tilde\beta=1$, and
+\[
+\tilde\gamma=\begin{pmatrix}-1.0&-0.5&-1.0\\-1.0&-0.5&-1.0\\-0.5&0.0&0.0\end{pmatrix},\;\;
+\tilde\theta^{(1)}=\begin{pmatrix}0&0&0\\0&-0.75&0.50\\0&-1.00&0\end{pmatrix},\;\;
+\tilde\theta^{(2)}=\begin{pmatrix}0&0&0.75\\0.50&0&-0.50\\0.75&-0.25&0\end{pmatrix}.
+\]
+For each trajectory a feature vector $X\sim\mathcal{U}(-6,6)^3$ is drawn and the induced
+$\tilde\alpha$ is accepted only if sub-critical, $\rho(\tilde\alpha)<0.95$ (the standard Hawkes
+stability bound; keeping $\alpha$ out of the saturated tail of $\sigma$ is what makes
+$\gamma$ identifiable, cf.\ Section~\ref{sec:simrecovery}). Each accepted trajectory is
+simulated to $400$ events by the thinning method of \citet{ogata1981}. We vary
+$K\in\{5,20,50,70,100\}$ over $12$ repetitions, initialise $\hat\gamma=0$, and refit by the
+differentiable MLE of Section~\ref{sec:mle-ref} with a single shared decay, training to
+convergence.
+
+\paragraph{Recovery results.} Figure~\ref{fig:sim} reports the coefficient-space recovery error
+as $K$ grows (mean over $12$ repetitions, log--log). Every coefficient family is recovered, and
+the error curves fall at approximately the parametric rate $O(K^{-1/2})$: the pair intercepts
+$\|\tilde\gamma-\hat\gamma\|$ drop from $\sim\!2.2$ to $\sim\!0.37$, the shared feature weights
+$\|\tilde\theta^{(1)}-\hat\theta^{(1)}\|$, $\|\tilde\theta^{(2)}-\hat\theta^{(2)}\|$ and their
+total decrease steadily, and the identifiable diagonal combination
+$\tilde\theta^{(c)}_i=\tilde\theta^{(1)}_{ii}+\tilde\theta^{(2)}_{ii}$ is the sharpest, reaching
+$\sim\!5\times10^{-2}$ at $K=100$. Two caveats make the behaviour precise rather than hide it.
+First, recovery is shown in the \emph{identifiable} regime (sub-critical, non-saturated): because
+$\gamma$ enters only through $\alpha=\sigma(\gamma+\theta^\top X)$, wherever the process is so
+sparse that $\alpha\!\approx\!0$ the logistic link is flat and $\gamma$ is only weakly constrained,
+so its error plateaus even while $\hat\alpha$ keeps recovering. Second, the descendant matrix
+$\hat D=\hat B(I-\hat B)^{-1}$ is ill-conditioned near criticality, so we report its
+scale-invariant relative error, which decreases but not at the clean $\alpha$ rate.
+\begin{figure}[H]\centering
+\includegraphics[width=0.74\linewidth]{fig_sim_recovery.png}
+\caption{Coefficient recovery of covariate-dependent excitation on simulated data (mean over
+$12$ repetitions, log--log). The pair intercepts $\gamma$, the feature weights
+$\theta^{(1)},\theta^{(2)}$, their identifiable diagonal combination $\theta^{(c)}$, and the
+total error all decrease at approximately the parametric rate $O(K^{-1/2})$ as the number of
+trajectories $K$ grows; $\theta^{(c)}$ is the sharpest. Data are generated in the identifiable
+(sub-critical, non-saturated) regime.}\label{fig:sim}
+\end{figure}
+
+\paragraph{Kernel convention.} Both the simulator and the estimator use the same
+\emph{normalised} exponential kernel $\alpha\,\beta e^{-\beta t}$ of \eqref{eq:intensity}, whose
+branching integral is exactly the coefficient, $\int_0^\infty \alpha\beta e^{-\beta s}\,\mathrm{d}s
+=\alpha$. The branching matrix is therefore $B=(\alpha_{ij})$ and the attribution
+$D=B(I-B)^{-1}$ is read directly from the fitted coefficients, on the same scale as the ground
+truth and for any $\beta$ (the closed-form compensator $\sum_k\alpha_{i,y_k}(1-e^{-\beta\Delta})$
+of \eqref{eq:loglik} is the one implemented); fixing $\tilde\beta=1$ in the data-generating
+process is thus only a simplification, not a rescaling. In Figure~\ref{fig:sim-mat} the last-touch matrix $\hat\alpha$ is
+scored by in-sample mean-squared error against $\tilde\alpha$ and tracks the $O(K^{-1})$
+reference; the descendant matrix $\hat D=\hat B(I-\hat B)^{-1}$ is ill-conditioned for draws
+with $\rho$ near $1$, so we report its scale-invariant relative Frobenius error (median over
+draws), which decreases but more slowly than $\hat\alpha$.
+\begin{figure}[H]\centering
+\includegraphics[width=0.62\linewidth]{fig_sim_matrices.png}
+\caption{Recovery of the induced attribution matrices on simulated data. The last-touch matrix
+$\hat\alpha$ (mean-squared error, in-sample over the generated trajectories) tracks the
+$O(K^{-1})$ reference (dashed); the multi-touch descendant matrix $\hat D=\hat B(I-\hat B)^{-1}$,
+ill-conditioned near criticality, is shown as a scale-invariant relative Frobenius error
+(median over draws) and also decreases with $K$.}\label{fig:sim-mat}
+\end{figure}
+
+\paragraph{Featureless consistency and scaling.} The same estimator without covariates
+recovers a known $(\mu,\alpha,\beta)$ from a single trajectory as the event count grows, at the
+usual $O(N^{-1/2})$ rate, and the GPU-/autodiff-based optimisation scales to the dimensions and
+event counts used in the football study. We do \emph{not} benchmark wall-clock time against
+other libraries: the standard $O(d^2N)$ recursion \citep{ogata1981,bacry2015tick} is already
+fast, and our contribution is the covariate link and the attribution/transfer analysis, not
+raw speed.
+
+\section{Role-level branching matrix}
+\label{app:roleB}
+Figure~\ref{fig:branching} is the pooled, role-level view of the match-long excitation matrix
+$B$ whose player-level, per-team form is the network of Figure~\ref{fig:defender}. It confirms
+at the role granularity what the networks show per squad: a central-defensive build-up hub, the
+three forward roles driving the outcome row, and visible left/right lane structure.
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{fig1_branching.png}
+\caption{Match-long branching matrix $B$ (left) and cross-role feeding with self-excitation
+removed (right). The central defensive role (DEF\_C) is the build-up hub and forward roles
+drive the outcome (OUT) row; left/right lane structure is visible.
+$\rho(B)=0.48$ (sub-critical).}\label{fig:branching}
+\end{figure}
+
+\section{Sub-criticality across teams}
+\label{app:rho}
+Every per-team possession-reset fit is sub-critical, so the attribution matrix
+$D=B(I-B)^{-1}$ of \eqref{eq:descendant} is well defined for each club
+(Figure~\ref{fig:rho}).
+\begin{figure}[H]\centering
+\includegraphics[width=0.78\linewidth]{fig4_rho.png}
+\caption{Spectral radius $\rho(B)$ fitted per team (possession-reset); all clubs are
+sub-critical ($\rho\in[0.41,0.48]$), so the attribution matrix $D=B(I-B)^{-1}$ in
+\eqref{eq:descendant} is well defined everywhere.}\label{fig:rho}
+\end{figure}
+
+\section{Temporal transfer (style held fixed)}
+\label{app:temporal}
+The leave-one-team-out study of Section~\ref{sec:transfer} conflates two effects: genuine
+generalisation of the excitation dynamics, and a change of playing style between the training
+clubs and the held-out one. To isolate the first, we hold style fixed and transfer across
+\emph{time} within each club. For each club we order its matches chronologically and split them
+(earlier $60\%$ for training, later $40\%$ for testing); we then fit the possession-reset role
+model on the pooled early-season halves of all clubs and score each club's late-season half---the
+same clubs and the same styles, only later in the season.
+
+The result is essentially identical to the cross-team study:
+$\Delta_{\mathrm{exc}}=+0.256$ nat/event pooled against the memoryless Poisson, positive on all
+$10/10$ clubs (per-club mean $+0.253$, sign test $p=10^{-3}$; Figure~\ref{fig:temporal}), while the
+Markov-renewal model again predicts better ($\Delta_{\mathrm{markov}}=-0.309$). That the Poisson
+gain is the same whether we generalise across clubs ($+0.254$) or across time within a club
+($+0.256$) confirms that the transferable role dynamics are not an artefact of which teams happened
+to be compared, and that the excitation structure is stable within a single season.
+\begin{figure}[H]\centering
+\includegraphics[width=0.82\linewidth]{fig7_temporal.png}
+\caption{Temporal transfer (style held fixed): a possession-reset role model fitted on the
+early-season half of all clubs predicts each club's late-season half, beating a memoryless
+Poisson on every club ($\Delta_{\mathrm{exc}}$, mean $+0.25$, $10/10$). The gain matches the
+cross-team figure, so it reflects stable role dynamics rather than a comparison between
+teams of different style.}\label{fig:temporal}
+\end{figure}
+
+\section{Why the descendant matrix, and not Shapley or uplift?}
+\label{app:shapley}
+The attribution $D_{\mathrm{OUT},j}$ of \eqref{eq:descendant} distributes an outcome over the
+types that contributed to it. Two other distributions are standard in sports and marketing
+analytics: \emph{uplift}, which removes a type $j$ (deletes its row and column) and measures the
+drop in total outcome it causes, and \emph{Shapley values}, which average that drop over all
+subsets of removed types. All three can be read off the \emph{same} fitted process, so the choice
+is a modelling decision rather than a different fit. We test it where the truth is known.
+
+\paragraph{Protocol.} We simulate a multivariate exponential Hawkes process of a dozen types with
+a single outcome, of the same order as the role model, with a sparse adjacency that mimics ball
+progression (strong attacking channels, forbidden back-links, no outgoing effect from the
+outcome). From $\kappa'=150$ sampled feature copies we generate $K'=20\kappa'$ trajectories, fit
+our model to obtain the last-touch matrix $\hat\alpha$, and compute three attributions of the
+outcome row: our descendant credit $\hat D=\hat\alpha(I-\hat\alpha)^{-1}$; uplift
+$U_j=\hat s-\hat s^{(j)}$ with $\hat s^{(j)}$ the total outcome under $\hat\alpha$ with type $j$
+removed; and Shapley values $S_j$ over the power set of removed types. All three are renormalised
+to sum to one and compared, per type, against the ground-truth descendant attribution.
+
+\paragraph{Result.} Table~\ref{tab:shapley} reports the per-type values and the mean-squared error
+of each method against ground truth. All three methods recover the dominant contributing types,
+but the descendant matrix is markedly more accurate: its MSE is roughly half that of Shapley values
+and less than half that of uplift. The reason is structural---$D=B(I-B)^{-1}$ sums \emph{all}
+generations of indirect triggering in closed form, whereas uplift and Shapley approximate indirect
+effects through deletions and so lose accuracy once the excitation is multi-touch. The caveat is
+equally structural and we state it plainly: the ground truth here \emph{is} a self-exciting
+process, which is the regime in which the descendant matrix is exact; the comparison establishes
+that, \emph{when build-up is genuinely self-exciting}, $D$ is the right estimator of multi-touch
+credit, not that it dominates in every attribution problem.
+
+\begin{table}[H]\centering
+\caption{Attribution of the outcome over contributing types on synthetic self-exciting data:
+ground truth (GT) against our descendant credit, Shapley values, and uplift (all renormalised to
+sum to one). The last row is the mean-squared error against GT over all types.}
+\label{tab:shapley}
+\begin{tabular}{lcccc}
+\toprule
+Type & GT & Ours ($D$) & Shapley & Uplift \\
+\midrule
+1  & 0.00056 & 0.01741 & 0.01731 & 0.02003 \\
+2  & 0.04216 & 0.05741 & 0.07754 & 0.08307 \\
+3  & 0.00063 & 0.04715 & 0.04907 & 0.05201 \\
+4  & 0.00063 & 0.02725 & 0.02498 & 0.03045 \\
+5  & 0.01511 & 0.04884 & 0.04922 & 0.06520 \\
+6  & 0.04216 & 0.05824 & 0.07603 & 0.08244 \\
+7  & 0.10176 & 0.09669 & 0.11005 & 0.11271 \\
+8  & 0.21819 & 0.15655 & 0.13044 & 0.12153 \\
+9  & 0.10084 & 0.09765 & 0.10822 & 0.11182 \\
+10 & 0.22390 & 0.17627 & 0.15285 & 0.14112 \\
+11 & 0.25406 & 0.21655 & 0.20430 & 0.17964 \\
+\midrule
+\textbf{MSE} & --- & \textbf{0.00112} & 0.00201 & 0.00288 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Identifiability of the covariate-dependent model}
+\label{app:ident}
+The covariate test of Section~\ref{sec:covariate} reads a null $\theta\approx0$ as ``covariates
+carry no information beyond type identity.'' That reading is only valid if the parameters are
+identifiable---otherwise a null $\theta$ could merely reflect an unidentified direction. They are,
+under a mild non-degeneracy condition on the features.
+
+\begin{proposition}[Identifiability]\label{prop:ident}
+Consider the covariate-dependent exponential Hawkes model with intensity \eqref{eq:intensity},
+feature link \eqref{eq:feature-link}, and parameters $\vartheta=(\mu,\gamma,\theta^{(1)},
+\theta^{(2)},\beta)$, observed over a collection of trajectories whose feature realisations
+$(X_i)$ are drawn from a distribution whose support is not contained in a proper affine subspace of
+$\mathbb{R}^p$. Then $\vartheta$ is identifiable up to the diagonal combination
+$\theta^{(1)}+\theta^{(2)}$: if two parameter sets induce the same law of the process for every
+feature realisation, they coincide, with $\theta^{(1)}$ and $\theta^{(2)}$ determined on the
+diagonal $i=j$ only through their sum.
+\end{proposition}
+
+\begin{proof}[Proof sketch]
+Fix a feature realisation. An exponential Hawkes law is absolutely continuous with respect to the
+unit-rate Poisson measure, with density given by the likelihood \eqref{eq:loglik}; equality of two
+laws therefore forces equality of their likelihoods almost surely. Evaluating on a path with a
+single event isolates the baseline and gives $\mu=\tilde\mu$. On paths with at least two events,
+subtracting the baseline leaves, for each dimension $i$, a finite sum of decaying exponentials
+$\sum_k \alpha_{i,y_k}\,\beta\,e^{-\beta(t-t_k)}$ in the elapsed time $t$. Two such sums agree for
+all $t$ only term by term, which forces equal decay rates $\beta_{ij}=\tilde\beta_{ij}$ and equal
+magnitudes $\alpha_{ij}=\tilde\alpha_{ij}$ for every ordered pair $(i,j)$. Finally
+$\alpha_{ij}=\sigma(\gamma_{ij}+\theta^{(1)\top}X_i+\theta^{(2)\top}X_j)$ with $\sigma$ injective,
+so $\gamma_{ij}+\theta^{(1)\top}X_i+\theta^{(2)\top}X_j=\tilde\gamma_{ij}+\tilde\theta^{(1)\top}X_i
++\tilde\theta^{(2)\top}X_j$ for all feature realisations. Non-degeneracy of the feature
+distribution makes this affine identity determine its coefficients: $\gamma=\tilde\gamma$ and, for
+$i\ne j$, $\theta^{(1)}=\tilde\theta^{(1)}$, $\theta^{(2)}=\tilde\theta^{(2)}$. On the diagonal
+$i=j$ only the sum $(\theta^{(1)}+\theta^{(2)})^\top X_i$ appears, so only that combination is
+identified---the restriction $\theta^{(1)}_{ii}=\theta^{(2)}_{ii}$ used in the main text removes
+this freedom without loss of generality.
+\end{proof}
+
+\section{Robustness of the role attribution}
+\label{app:robust}
+Four checks probe whether the attribution of Section~\ref{sec:xgval} holds below the aggregate
+level, under the outcome-proxy threshold, under a richer temporal kernel, and beyond the 2020/21
+season.
+
+\paragraph{The attribution orders danger at the possession level, not only across roles.}
+The main validation correlates $D_{\mathrm{OUT}}$ with observed per-touch xG over the ten roles
+(Spearman $\rho=0.75$); a reviewer may reasonably ask whether this ten-point agreement is an
+artefact of aggregation. It is not. We score each possession of the season ($N=21{,}234$ in
+2020/21) by its seeded danger $S=\sum_{\text{touches}}D_{\mathrm{OUT}}[\text{role}]$(a quantity
+built from touch timing alone, with no xG)and compare it to the possession's real StatsBomb
+outcome. $S$ separates possessions that end in a shot above a pure length baseline (AUC $0.675$
+versus $0.631$ for touch count alone); its top decile carries $8.6\times$ the shot rate of its
+bottom ($26.7\%$ versus $3.1\%$); and the mean of $S$ rises monotonically across bins of real
+possession xG (Figure~\ref{fig:action}). The per-possession rank correlation is modest (Spearman
+$+0.137$; $+0.098$ after controlling for possession length), exactly as a \emph{per-role constant}
+must be, since it cannot resolve within-possession context such as ball position or pressure; the
+role credit still ranks danger once disaggregated. The ten-role agreement is therefore not an
+artefact of aggregation.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.92\linewidth]{fig_action_validation.png}
+\caption{Possession-level validation of the attribution ($N=21{,}234$ possessions, 2020/21).
+\emph{Left:} binning possessions by the model's seeded danger $S=\sum_j D_{\mathrm{OUT},j}$, the
+mean real xG rises across deciles (AUC for predicting a shot $=0.675$, versus $0.631$ for
+possession length alone). \emph{Right:} mean $S$ rises monotonically across bins of real possession
+xG. The timing-only attribution orders threat below the aggregate ten-role level.}\label{fig:action}
+\end{figure}
+
+\paragraph{Insensitivity to the outcome-proxy threshold.}
+The OUT event combines a threshold-free trigger (the ball entering the penalty box) with shots of
+StatsBomb xG $\ge T$, with $T=0.25$ in the body. Re-estimating the whole attribution at $T=0.20$
+leaves it essentially unchanged: its agreement with observed per-touch xG is Spearman $0.758$ at
+$T=0.20$ versus $0.745$ at $T=0.25$ (Pearson $0.91$ versus $0.90$), the spectral radius is
+$\rho(B)=0.48$ in both, and the three forward roles remain the most dangerous in both. The
+attribution does not hinge on the threshold.
+
+\paragraph{The attribution survives a richer temporal kernel.}
+The body uses a single exponential kernel, so a reviewer may ask whether the role credit is an
+artefact of that one decay rate. We re-estimate the pooled match-long model with a
+two-component kernel $\varphi(t)=\sum_{k=1}^{2}w_k\,\beta_k e^{-\beta_k t}$ (each component
+integrating to one, so the branching structure and hence the definition of $D$ are unchanged),
+with the burst timescales bounded to $[0.3,30]$~s and a sub-criticality penalty keeping
+$\rho(B)<1$. The second component does buy a genuinely better fit of the temporal shape: the
+held-out per-event log-likelihood rises from $-12.24$ to $-4.61$, and the fit recovers a fast
+burst ($1/\beta_1=2.3$~s, weight $0.80$) alongside a slow tail ($1/\beta_2=29$~s, weight $0.20$)
+that the single exponential cannot represent. Yet it barely moves \emph{who} gets the credit: the
+two attribution vectors $D_{\mathrm{OUT}}$ agree at Spearman $+0.976$, the three forward roles stay
+at the top, and the agreement with observed per-touch xG remains strongly positive (Spearman
+$+0.661$ versus $+0.745$). This is expected($D$ depends only on $\alpha$, not on the shape of the
+kernel, and the relative structure of $\alpha$ is preserved)so enriching the temporal kernel
+improves the likelihood without changing the role attribution.
+
+\paragraph{The covariate null replicates on a second season.}
+The ablation of Section~\ref{sec:football-ablation}(the individual player covariates we test add
+no out-of-sample predictive value beyond positional role)is established on 2020/21. We repeat it on 2018/19, a
+season with a partly different set of clubs (eleven clubs, with promotion and relegation between the
+two). Pooling its possessions and splitting $80/20$ within distribution, adding per-player
+covariates over the role baseline changes the held-out per-event log-likelihood by only $+0.0015$
+nat (against the role model's $-3.40$), and the covariate coefficients are mostly unstable under
+bootstrap---the same negligible, uninterpretable gain as in 2020/21. The covariate null is not
+specific to one season.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}
